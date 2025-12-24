@@ -1,0 +1,75 @@
+METHOD /iwbep/if_mgw_appl_srv_runtime~get_expanded_entity.
+
+
+    DATA: lv_entityset_name TYPE string,
+          ls_key_tab        TYPE LINE OF /iwbep/t_mgw_name_value_pair,
+          lv_sono           TYPE vbak-vbeln,
+          ls_solist         TYPE zcl_zmm_so_process_mpc=>ts_itemdetails,
+          lt_solist         TYPE  zcl_zmm_so_process_mpc=>tt_itemdetails,
+          lv_last_amount    TYPE kbetr.
+
+    CONSTANTS: lc_expand_tech_clause TYPE string VALUE 'ITEMDETAILSSET'.
+
+    lv_entityset_name = io_tech_request_context->get_entity_set_name( ).
+
+    DATA: BEGIN OF ls_expand.
+            INCLUDE  TYPE zcl_zmm_so_process_mpc=>ts_headerdetails.
+    DATA:   itemdetailsset TYPE  zcl_zmm_so_process_mpc=>tt_itemdetails.
+    DATA: END OF ls_expand.
+
+    CASE lv_entityset_name.
+      WHEN 'HeaderDetailsSet'.
+        READ TABLE it_key_tab INTO ls_key_tab WITH KEY name = 'OrderNo'.
+        IF sy-subrc IS NOT INITIAL.
+          RETURN.
+        ENDIF.
+
+        lv_sono = ls_key_tab-value.
+        CALL FUNCTION 'CONVERSION_EXIT_ALPHA_INPUT'
+          EXPORTING
+            input  = lv_sono
+          IMPORTING
+            output = lv_sono.
+
+    ENDCASE.
+
+    SELECT * FROM vbap INTO TABLE @DATA(lt_vbap)
+      WHERE vbeln = @lv_sono.
+
+    SELECT SINGLE auart INTO @DATA(lv_type)
+        FROM vbak WHERE vbeln = @lv_sono.
+
+
+    LOOP AT lt_vbap INTO DATA(ls_vbap).
+      ls_solist-item = ls_vbap-posnr.
+      ls_solist-product = ls_vbap-matnr.
+      SELECT SINGLE maktx FROM makt INTO @DATA(lv_maktx) WHERE matnr = @ls_vbap-matnr AND spras = 'E'.
+      ls_solist-description = lv_maktx.
+      ls_solist-measure = ls_vbap-vrkme.
+
+      SELECT  kbetr INTO TABLE @DATA(lt_kbetr) FROM prcd_elements
+      WHERE knumv = @ls_vbap-knumv_ana AND kschl = 'ZTDL' AND kposn = @ls_vbap-posnr.
+      DATA(lv_last_index) = lines( lt_kbetr ).
+      IF lv_last_index > 0.
+        lv_last_amount = lt_kbetr[ lv_last_index ]-kbetr.
+      ENDIF.
+
+      ls_solist-value = lv_last_amount.
+      ls_solist-quantity = ls_vbap-kwmeng.
+      ls_solist-batch = ls_vbap-charg.
+      ls_solist-orderno = lv_sono.
+      APPEND ls_solist TO lt_solist.
+    ENDLOOP.
+
+    ls_expand-itemdetailsset = lt_solist.
+
+    ls_expand-orderno = lv_sono.
+    ls_expand-type = lv_type.
+    copy_data_to_ref( EXPORTING is_data = ls_expand
+                  CHANGING  cr_data = er_entity ).
+
+    INSERT lc_expand_tech_clause INTO TABLE et_expanded_tech_clauses.
+
+
+
+  ENDMETHOD.

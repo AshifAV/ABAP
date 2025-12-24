@@ -1,0 +1,329 @@
+METHOD purchaseordernos_get_entityset.
+    TYPES: BEGIN OF ty_tvlk,
+             lfart TYPE tvlk-lfart,
+           END OF ty_tvlk.
+
+    DATA:ls_selection TYPE /iwbep/s_cod_select_option,
+         ls_filter    TYPE /iwbep/s_mgw_select_option,
+         lv_ebeln     TYPE ekko-ebeln,
+         lv_wbstk     TYPE vbuk-wbstk,
+         lv_val       TYPE string,
+         lo_container TYPE REF TO /iwbep/if_message_container,
+         lv_message   TYPE bapi_msg,
+         lt_ekpo      TYPE STANDARD TABLE OF ekpo,
+         ls_ekko      TYPE ekko,
+         ls_ekbe      TYPE ekbe,
+         ls_st_flg    TYPE char1,
+         lv_delv      TYPE ekko-ebeln,
+         ls_likp      TYPE likp,
+         lv_lines     TYPE sy-tabix,
+         lt_tvlk      TYPE STANDARD TABLE OF ty_tvlk,
+         ls_tvlk      TYPE ty_tvlk,
+         r_lfart      TYPE RANGE OF likp-lfart,
+         w_lfart      LIKE LINE OF r_lfart,
+         r_knttp      TYPE RANGE OF knttp,
+         w_knttp      LIKE LINE OF r_knttp,
+         r_bsart      TYPE RANGE OF ekko-bsart,
+         w_bsart      LIKE LINE OF r_bsart,
+
+         ls_entityset TYPE zcl_zmm_grn_process_01_mpc_ext=>ts_podetails,
+         lwa_key_tab  TYPE /iwbep/s_mgw_name_value_pair.
+*-- Acc Assignment Category.
+    REFRESH r_knttp.
+    w_knttp-sign = 'I'.
+    w_knttp-option = 'EQ'.
+    w_knttp-low = 'K'.
+    APPEND w_knttp TO r_knttp.
+    CLEAR w_knttp.
+    w_knttp-sign = 'I'.
+    w_knttp-option = 'EQ'.
+    w_knttp-low = 'A'.
+    APPEND w_knttp TO r_knttp.
+    CLEAR w_knttp.
+*-- Document Type
+    REFRESH r_bsart.
+    w_bsart-sign = 'I'.
+    w_bsart-option = 'EQ'.
+    w_bsart-low = 'WMFV'.
+    APPEND w_bsart TO r_bsart.
+    CLEAR w_bsart.
+
+    w_bsart-sign = 'I'.
+    w_bsart-option = 'EQ'.
+    w_bsart-low = 'WDIR'.
+    APPEND w_bsart TO r_bsart.
+    CLEAR w_bsart.
+
+    w_bsart-sign = 'I'.
+    w_bsart-option = 'EQ'.
+    w_bsart-low = 'WIMP'.
+    APPEND w_bsart TO r_bsart.
+    CLEAR w_bsart.
+
+    w_bsart-sign = 'I'.
+    w_bsart-option = 'EQ'.
+    w_bsart-low = 'WMPO'.
+    APPEND w_bsart TO r_bsart.
+    CLEAR w_bsart.
+
+    w_bsart-sign = 'I'.
+    w_bsart-option = 'EQ'.
+    w_bsart-low = 'WCPO'.
+    APPEND w_bsart TO r_bsart.
+    CLEAR w_bsart.
+
+    w_bsart-sign = 'I'.
+    w_bsart-option = 'EQ'.
+    w_bsart-low = 'WUB'.
+    APPEND w_bsart TO r_bsart.
+    CLEAR w_bsart.
+
+    w_bsart-sign = 'I'.
+    w_bsart-option = 'EQ'.
+    w_bsart-low = 'JKDP'.
+    APPEND w_bsart TO r_bsart.
+    CLEAR w_bsart.
+
+    w_bsart-sign = 'I'.
+    w_bsart-option = 'EQ'.
+    w_bsart-low = 'JKIM'.
+    APPEND w_bsart TO r_bsart.
+    CLEAR w_bsart.
+
+    w_bsart-sign = 'I'.
+    w_bsart-option = 'EQ'.
+    w_bsart-low = 'RUB'.
+    APPEND w_bsart TO r_bsart.
+    CLEAR w_bsart.
+
+    w_bsart-sign = 'I'.
+    w_bsart-option = 'EQ'.
+    w_bsart-low = 'RDIR'.
+    APPEND w_bsart TO r_bsart.
+    CLEAR w_bsart.
+
+    READ TABLE it_filter_select_options INTO ls_filter WITH KEY property = 'StoInd'.
+    IF sy-subrc EQ 0.
+      CLEAR ls_st_flg.
+      READ TABLE ls_filter-select_options INTO ls_selection INDEX 1.
+      IF sy-subrc IS INITIAL.
+        ls_st_flg = ls_selection-low.
+      ENDIF.
+    ENDIF.
+    IF ls_st_flg IS INITIAL.
+      lv_message = TEXT-002.
+      lo_container = me->mo_context->get_message_container( ).
+      CALL METHOD lo_container->add_message_text_only
+        EXPORTING
+          iv_msg_type               = 'E'
+          iv_msg_text               = lv_message
+          iv_is_leading_message     = abap_true
+          iv_add_to_response_header = abap_true.
+      RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+        EXPORTING
+          message_container = lo_container.
+    ELSE.
+      READ TABLE it_filter_select_options INTO ls_filter WITH KEY property = 'PONO'.
+      IF sy-subrc EQ 0.
+        CLEAR lv_val.
+        READ TABLE ls_filter-select_options INTO ls_selection INDEX 1.
+        IF sy-subrc IS INITIAL.
+          lv_val = ls_selection-low.
+          lv_lines =  strlen( lv_val ) .
+          IF lv_lines > 10.
+            lv_message = TEXT-001.
+            lo_container = me->mo_context->get_message_container( ).
+            CALL METHOD lo_container->add_message_text_only
+              EXPORTING
+                iv_msg_type               = 'E'
+                iv_msg_text               = lv_message
+                iv_is_leading_message     = abap_true
+                iv_add_to_response_header = abap_true.
+            RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+              EXPORTING
+                message_container = lo_container.
+          ENDIF.
+          lv_ebeln = ls_selection-low.
+        ENDIF.
+      ENDIF.
+    ENDIF.
+*--  Purchase order Validations.
+    IF lv_ebeln IS NOT INITIAL AND ls_st_flg EQ 'P'.    "Purchase Order
+      SELECT SINGLE * FROM ekko INTO ls_ekko WHERE ebeln EQ lv_ebeln.
+      IF sy-subrc EQ 0.
+        IF ls_ekko-bsart NOT IN r_bsart.
+          CONCATENATE 'Purchase order not allowed for this document type:'
+          ls_ekko-bsart INTO lv_message SEPARATED BY space.
+          CONDENSE lv_message.
+          lo_container = me->mo_context->get_message_container( ).
+          CALL METHOD lo_container->add_message_text_only
+            EXPORTING
+              iv_msg_type               = 'E'
+              iv_msg_text               = lv_message
+              iv_is_leading_message     = abap_true
+              iv_add_to_response_header = abap_true.
+          RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+            EXPORTING
+              message_container = lo_container.
+        ENDIF.
+        REFRESH lt_ekpo.
+        SELECT * FROM ekpo INTO TABLE lt_ekpo WHERE ebeln EQ ls_ekko-ebeln AND knttp NOT IN r_knttp.
+        IF sy-subrc EQ 0.
+          IF ls_ekko-bsart NE 'WUB'.
+            IF ls_ekko-frgke EQ 'B' .
+              lv_message = 'Purchase Document Not Yet Released !!!'.
+              lo_container = me->mo_context->get_message_container( ).
+              CALL METHOD lo_container->add_message_text_only
+                EXPORTING
+                  iv_msg_type               = 'E'
+                  iv_msg_text               = lv_message
+                  iv_is_leading_message     = abap_true
+                  iv_add_to_response_header = abap_true.
+              RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+                EXPORTING
+                  message_container = lo_container.
+            ELSE.
+              REFRESH lt_ekpo.
+              SELECT * FROM ekpo INTO TABLE lt_ekpo WHERE ebeln EQ ls_ekko-ebeln AND elikz NE 'X'.
+              IF lt_ekpo IS  INITIAL.
+                lv_message = 'Purchase Document is short closed/GRN Completed!!!'.
+                lo_container = me->mo_context->get_message_container( ).
+                CALL METHOD lo_container->add_message_text_only
+                  EXPORTING
+                    iv_msg_type               = 'E'
+                    iv_msg_text               = lv_message
+                    iv_is_leading_message     = abap_true
+                    iv_add_to_response_header = abap_true.
+                RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+                  EXPORTING
+                    message_container = lo_container.
+
+              ENDIF.
+            ENDIF.
+          ELSE.
+            CLEAR ls_ekbe.
+            SELECT SINGLE * FROM ekbe INTO ls_ekbe WHERE ebeln EQ ls_ekko-ebeln AND vgabe = '6'.
+            IF sy-subrc NE 0.
+              lv_message = 'Good issue Not completed for STO Purchase Order!!!'.
+              lo_container = me->mo_context->get_message_container( ).
+              CALL METHOD lo_container->add_message_text_only
+                EXPORTING
+                  iv_msg_type               = 'E'
+                  iv_msg_text               = lv_message
+                  iv_is_leading_message     = abap_true
+                  iv_add_to_response_header = abap_true.
+              RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+                EXPORTING
+                  message_container = lo_container.
+            ENDIF.
+          ENDIF.
+        ELSE.
+          lv_message = 'Contract POs are not allowed to GRN!!!'.
+          lo_container = me->mo_context->get_message_container( ).
+          CALL METHOD lo_container->add_message_text_only
+            EXPORTING
+              iv_msg_type               = 'E'
+              iv_msg_text               = lv_message
+              iv_is_leading_message     = abap_true
+              iv_add_to_response_header = abap_true.
+          RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+            EXPORTING
+              message_container = lo_container.
+        ENDIF.
+      ELSE.
+        lv_message = 'Purchase order Does not Exist/Given the wrong Document'.
+        lo_container = me->mo_context->get_message_container( ).
+        CALL METHOD lo_container->add_message_text_only
+          EXPORTING
+            iv_msg_type               = 'E'
+            iv_msg_text               = lv_message
+            iv_is_leading_message     = abap_true
+            iv_add_to_response_header = abap_true.
+        RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+          EXPORTING
+            message_container = lo_container.
+      ENDIF.
+    ENDIF.
+*-- Out bound Delivery Validations.
+    IF lv_ebeln IS NOT INITIAL AND ls_st_flg EQ 'D'.    " Out Bound Delivery
+      REFRESH lt_tvlk.
+      SELECT lfart FROM tvlk INTO TABLE lt_tvlk WHERE aufer EQ 'B'.
+      LOOP AT lt_tvlk INTO ls_tvlk.
+        w_lfart-sign = 'I'.
+        w_lfart-option = 'EQ'.
+        w_lfart-low = ls_tvlk-lfart.
+        APPEND w_lfart TO r_lfart.
+        CLEAR w_lfart.
+      ENDLOOP.
+      CALL FUNCTION 'CONVERSION_EXIT_ALPHA_INPUT'
+        EXPORTING
+          input  = lv_ebeln
+        IMPORTING
+          output = lv_ebeln.
+      SELECT SINGLE * FROM likp INTO ls_likp WHERE vbeln EQ lv_ebeln.
+      IF sy-subrc EQ 0.
+        IF ls_likp-lfart IN r_lfart.
+*{   REPLACE                                                          1
+*\          SELECT SINGLE wbstk INTO lv_wbstk FROM vbuk WHERE vbeln EQ ls_likp-vbeln.
+          SELECT SINGLE wbstk FROM v_vbuk_s4 WHERE vbeln EQ @ls_likp-vbeln INTO @lv_wbstk.
+*}   REPLACE
+          IF lv_wbstk NE 'C'.
+            lv_message = 'Delivery Document Pending for PGI'.
+            lo_container = me->mo_context->get_message_container( ).
+            CALL METHOD lo_container->add_message_text_only
+              EXPORTING
+                iv_msg_type               = 'E'
+                iv_msg_text               = lv_message
+                iv_is_leading_message     = abap_true
+                iv_add_to_response_header = abap_true.
+            RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+              EXPORTING
+                message_container = lo_container.
+          ELSE.
+            SELECT * FROM zst_dlv_po_dt
+              INTO TABLE @DATA(lt_data)
+              WHERE elikz NE 'X'.
+            IF lt_data[] IS INITIAL.
+              lv_message = 'Delivery Document GRN Completed/Short Closed!!!'.
+              lo_container = me->mo_context->get_message_container( ).
+              CALL METHOD lo_container->add_message_text_only
+                EXPORTING
+                  iv_msg_type               = 'E'
+                  iv_msg_text               = lv_message
+                  iv_is_leading_message     = abap_true
+                  iv_add_to_response_header = abap_true.
+              RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+                EXPORTING
+                  message_container = lo_container.
+            ENDIF.
+          ENDIF.
+        ELSE.
+          CONCATENATE 'Delivery Document:' ls_likp-vbeln  'Not Allowed for:'
+          ls_likp-lfart INTO lv_message SEPARATED BY space.
+          CONDENSE lv_message.
+          lo_container = me->mo_context->get_message_container( ).
+          CALL METHOD lo_container->add_message_text_only
+            EXPORTING
+              iv_msg_type               = 'E'
+              iv_msg_text               = lv_message
+              iv_is_leading_message     = abap_true
+              iv_add_to_response_header = abap_true.
+          RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+            EXPORTING
+              message_container = lo_container.
+        ENDIF.
+      ELSE.
+        lv_message = 'Outbound Delivery Does not Exist/Given Wrong DocumentNo'.
+        lo_container = me->mo_context->get_message_container( ).
+        CALL METHOD lo_container->add_message_text_only
+          EXPORTING
+            iv_msg_type               = 'E'
+            iv_msg_text               = lv_message
+            iv_is_leading_message     = abap_true
+            iv_add_to_response_header = abap_true.
+        RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+          EXPORTING
+            message_container = lo_container.
+      ENDIF.
+    ENDIF.
+  ENDMETHOD.

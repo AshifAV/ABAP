@@ -1,0 +1,116 @@
+FUNCTION ZDM_FM_SEND_MAIL.
+*"----------------------------------------------------------------------
+*"*"Local Interface:
+*"  IMPORTING
+*"     VALUE(IV_BODY) TYPE  STRING OPTIONAL
+*"     VALUE(IV_SUBJECT) TYPE  SO_OBJ_DES OPTIONAL
+*"     VALUE(IV_EMAIL_ID) TYPE  AD_SMTPADR OPTIONAL
+*"     VALUE(IV_SENDER) TYPE  SY-UNAME OPTIONAL
+*"----------------------------------------------------------------------
+  DATA : lo_mime_helper TYPE REF TO cl_gbt_multirelated_service,
+         lo_bcs         TYPE REF TO cl_bcs,
+         lo_doc_bcs     TYPE REF TO cl_document_bcs,
+         lo_recipient   TYPE REF TO if_recipient_bcs,
+         lt_soli        TYPE TABLE OF soli,
+         ls_soli        TYPE soli,
+         lv_status      TYPE bcs_rqst,
+         ls_email_id    TYPE ad_smtpadr.
+
+
+  DATA lv_str TYPE string.
+
+  DATA : gr_sender        TYPE REF TO if_sender_bcs,
+         gr_send_request  TYPE REF TO cl_bcs,
+         gr_bcs_exception TYPE REF TO cx_bcs,
+
+         ls_sender        TYPE ad_smtpadr.
+  DATA: sender             TYPE REF TO cl_sapuser_bcs,
+        lv_sender type sy-uname.
+
+
+*select single  * from ZGL_ENH_TABLE into @data(ls_sender_id)
+*  where ZKEY1 eq 'SEND'.
+*
+* move ls_sender_id-ZKEY5 to lv_sender.
+
+
+
+*CONCATENATE '<html lang="en"><head><title>Accept or Reject' '</title></head><body><h1>Do you accept or reject?</h1><button onclick="accept()">Accept</button><button onclick="reject()">Reject</button><script>function accept() {alert("You have accepted.")'
+* ';}function reject() ' '{alert("You have rejected.");}</script></body></html>' INTO lv_body.
+
+
+
+lv_sender = 'SAP_WFRT'.
+
+  MOVE iv_body TO lv_str.
+
+
+  lt_soli = cl_document_bcs=>string_to_soli( lv_str ).
+
+  CREATE OBJECT lo_mime_helper.
+
+  " Set the HTML body of the mail
+  CALL METHOD lo_mime_helper->set_main_html
+    EXPORTING
+      content = lt_soli.
+*      description = 'Test Email'.
+
+* Set the subject of the mail.
+  lo_doc_bcs = cl_document_bcs=>create_from_multirelated(
+                  i_subject          = iv_subject
+                  i_importance       = '5'                " 1~High Priority  5~Average priority 9~Low priority
+                  i_multirel_service = lo_mime_helper ).
+
+*  sy-uname = '100844'.
+
+  lo_bcs = cl_bcs=>create_persistent( ).
+
+  lo_bcs->set_document( i_document = lo_doc_bcs ).
+
+**************************************  Changes made by Neha 22.01.2024
+*  Set sender
+
+  sender = cl_sapuser_bcs=>create( lv_sender ).
+
+  CALL METHOD lo_bcs->set_sender
+    EXPORTING
+      i_sender = sender.
+
+
+*********************************************
+
+*  LOOP AT it_email_id INTO ls_email_id.
+* Set the email address
+  lo_recipient = cl_cam_address_bcs=>create_internet_address(
+                    i_address_string =  iv_email_id ).
+
+  lo_bcs->add_recipient( i_recipient = lo_recipient
+i_express        = 'X'
+
+
+  ).
+*endloop.
+* Change the status.
+  lv_status = 'N'.
+  CALL METHOD lo_bcs->set_status_attributes
+    EXPORTING
+      i_requested_status = lv_status.
+*  ENDLOOP.
+
+
+*&---------------------------------------------------------------------*
+*& Send the email
+*&---------------------------------------------------------------------*
+  TRY.
+      lo_bcs->send( ).
+      COMMIT WORK.
+    CATCH cx_bcs INTO DATA(lx_bcs).
+      ROLLBACK WORK.
+  ENDTRY.
+
+
+
+
+
+
+ENDFUNCTION.

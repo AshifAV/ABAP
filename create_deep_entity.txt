@@ -1,0 +1,905 @@
+METHOD /iwbep/if_mgw_appl_srv_runtime~create_deep_entity.
+
+    DATA: BEGIN OF lt_deep.
+            INCLUDE TYPE zcl_zmm_grn_process_01_mpc_ext=>ts_purchaseorderno.
+    DATA:   np_on_ebeln TYPE zcl_zmm_grn_process_01_mpc_ext=>tt_podetails,
+          END OF lt_deep.
+    TYPES: BEGIN OF tp_lock,
+             document TYPE ebeln,   " Document Number
+           END   OF tp_lock,
+           BEGIN OF ty_lips,
+             vbeln TYPE lips-vbeln,
+             posnr TYPE lips-posnr,
+             matnr TYPE lips-matnr,
+           END OF ty_lips,
+           BEGIN OF ty_vbfa,
+             vbelv TYPE vbfa-vbelv,
+             posnv TYPE vbfa-posnv,
+             rfmng TYPE vbfa-rfmng,
+           END OF  ty_vbfa,
+           BEGIN OF ty_ekbe,
+             ebeln TYPE ekbe-ebeln,
+             ebelp TYPE ekbe-ebelp,
+             menge TYPE ekbe-menge,
+           END OF ty_ekbe.
+
+    CONSTANTS : c_x TYPE char1 VALUE 'X'.
+
+    DATA: w_frm_name TYPE tdsfname,
+          w_fnmod    TYPE rs38l_fnam.
+    DATA: wa_control_parameters TYPE ssfctrlop,
+          wa_output_options     TYPE ssfcompop.
+    DATA: w_cnt  TYPE i,
+          w_cnt2 TYPE i.
+
+
+
+data: lv_entity_set_name type /iwbep/mgw_tech_name,
+   ls_header          type zcl_zmm_grn_process_01_mpc_ext=>ts_purchaseorderno,
+   lt_items           type zcl_zmm_grn_process_01_mpc_ext=>tt_podetails,
+   ls_items           type zcl_zmm_grn_process_01_mpc_ext=>ts_podetails,
+   wa_header          type bapi2017_gm_head_01,
+   t_item             type standard table of bapi2017_gm_item_create,
+   w_item             type  bapi2017_gm_item_create,
+   t_lock             type standard table of tp_lock,
+   t_return           type standard table of bapiret2,
+   it_lips            type table of ty_lips,
+   wa_lips            type ty_lips,
+   w_return           type bapiret2,
+   lv_bsart           type ekko-bsart,
+   ls_mean            type mean,
+   l_msgno            type msgno,
+   lv_rem_qty         type lips-lfimg,
+   lv_prev_qty        type lips-lfimg,
+   lv_error           type c length 1,
+   wa_code            type bapi2017_gm_code,
+   wa_gr              type bapi2017_gm_head_ret,
+   lv_message_text    type string,
+   lv_message         type bapi_msg,
+   lv_menge           type ekpo-menge,
+   lv_c_menge         type ekpo-menge,
+   lt_ekpo            type standard table of ekpo,
+   lv_sup_site        type werks_d,
+   lv_werks           type werks_d,
+   ls_ekpo            type ekpo,
+   ls_likp            type standard table of likp,
+   lt_lips            type standard table of lips,
+   gs_lips            type lips,
+   lt_vbfa            type standard table of ty_vbfa,
+   ls_vbfa            type ty_vbfa,
+   lt_vbfa_t          type standard table of ty_vbfa,
+   ls_vbfa_t          type ty_vbfa,
+   lt_ekbe            type standard table of ty_ekbe,
+   ls_ekbe            type ty_ekbe,
+   lt_ekbe_t          type standard table of ty_ekbe,
+   ls_ekbe_t          type ty_ekbe,
+   lv_lines           type sy-tabix,
+   lt_d_qty           type ekpo-menge,
+   lv_p_qty           type vbfa-rfmng,
+   ls_lips            type lips,
+   ls_ekko            type ekko,
+*          lv_bsart           TYPE ekko-bsart,
+   lv_delv            type vbfa-vbeln,
+   lv_tabix           type sy-tabix,
+   lv_eanno           type ekpo-ean11,
+   lv_flag            type char1,
+   lt_reb             type standard table of zst_dlv_po_dt,
+   ls_reb             type zst_dlv_po_dt,
+   lv_tot_qty         type ekpo-menge,
+   lo_container       type ref to /iwbep/if_message_container.
+
+
+
+    CLEAR:             lv_entity_set_name.
+    lv_entity_set_name = io_tech_request_context->get_entity_set_name( ).
+    CASE lv_entity_set_name.
+      WHEN 'PurchaseOrderNoSet'.
+        io_data_provider->read_entry_data( IMPORTING es_data = lt_deep ).
+        CLEAR: ls_header.
+        REFRESH: lt_items.
+        MOVE-CORRESPONDING lt_deep TO ls_header.
+*======================================================================*
+*             G  R N      P O S T I N G                                *
+*======================================================================*
+        IF ls_header-mblnr EQ space.
+          MOVE lt_deep-np_on_ebeln TO lt_items.
+          SORT lt_items BY ebeln ebelp.
+          wa_code-gm_code = '01'.
+*=======================================================================*
+*                       Purchase Order to GRN.                          *
+*=======================================================================*
+          IF ls_header-stoind = 'P'.
+            wa_header-pstng_date  = sy-datum.
+            wa_header-doc_date    = sy-datum.
+            CLEAR lv_bsart .
+            SELECT SINGLE bsart  FROM ekko INTO lv_bsart  WHERE ebeln = ls_header-ebeln.
+            IF lv_bsart EQ 'WUB'.
+              REFRESH lt_ekpo.
+              SELECT * FROM ekpo INTO TABLE lt_ekpo WHERE ebeln = ls_header-ebeln.
+              CLEAR lv_delv.
+              SELECT SINGLE vbelv FROM vbfa  INTO lv_delv WHERE vbeln = ls_header-ebeln AND vbtyp_n = 'Q'.
+
+              wa_header-ref_doc_no  = lv_delv.
+              SELECT vbeln posnr matnr FROM lips INTO TABLE it_lips WHERE vbeln = lv_delv.
+              SELECT SINGLE reswk FROM ekko INTO lv_sup_site WHERE ebeln = ls_header-ebeln.
+            ELSE.
+              wa_header-ref_doc_no = ls_header-xblnr1.
+            ENDIF.
+            wa_header-pr_uname    = sy-uname.
+
+            LOOP AT lt_items INTO ls_items.
+              IF lv_bsart EQ 'WUB'.
+                w_item-material = ls_items-matnr.
+                w_item-move_plant = lv_sup_site.
+                READ TABLE lt_ekpo INTO ls_ekpo WITH KEY ebeln = ls_header-ebeln
+                                                         matnr = ls_items-matnr.
+                w_item-plant = ls_ekpo-werks.
+                w_item-deliv_numb = lv_delv.
+                READ TABLE it_lips INTO wa_lips WITH KEY vbeln = lv_delv
+                                                          matnr = ls_items-matnr.
+                IF sy-subrc = 0.
+                  w_item-deliv_item = wa_lips-posnr.
+                ENDIF.
+                w_item-prod_date = sy-datum.
+              ENDIF.
+              w_item-po_number = ls_header-ebeln.
+              w_item-po_item   = ls_items-ebelp.
+              w_item-stge_loc  = ls_items-lgort.
+              w_item-move_type = '101'.
+              w_item-mvt_ind   = 'B'.
+              w_item-entry_qnt = ls_items-menge.
+              w_item-entry_uom = ls_items-meins.
+* Product Details
+              w_item-prod_date  = ls_items-prdat.
+              w_item-expirydate = ls_items-expdt.
+              APPEND w_item TO t_item.
+              CLEAR  w_item.
+            ENDLOOP.
+
+            IF NOT t_item[] IS INITIAL.
+
+              DATA: w_ebeln     TYPE ebeln.
+              w_ebeln = ls_header-ebeln.
+              CALL FUNCTION 'DEQUEUE_EMEKKOE'
+                EXPORTING
+                  ebeln = w_ebeln.
+
+              DELETE t_lock WHERE document EQ ls_header-ebeln.
+              CALL FUNCTION 'BAPI_GOODSMVT_CREATE'
+                EXPORTING
+                  goodsmvt_header  = wa_header
+                  goodsmvt_code    = wa_code
+                IMPORTING
+                  goodsmvt_headret = wa_gr
+                TABLES
+                  goodsmvt_item    = t_item
+                  return           = t_return.
+              IF t_return[] IS INITIAL.
+                CALL FUNCTION 'BAPI_TRANSACTION_COMMIT'
+                  EXPORTING
+                    wait = 'X'.
+                MOVE wa_gr-mat_doc TO ls_header-mblnr.
+              ELSE.
+                READ TABLE t_return  INTO w_return INDEX 1.
+                IF sy-subrc EQ 0.
+                  CLEAR : lv_message_text,
+                          l_msgno.
+                  l_msgno = w_return-number.
+                  CALL FUNCTION 'MESSAGE_PREPARE'
+                    EXPORTING
+                      language               = sy-langu
+                      msg_id                 = w_return-id
+                      msg_no                 = l_msgno
+                      msg_var1               = w_return-message_v1
+                      msg_var2               = w_return-message_v2
+                      msg_var3               = w_return-message_v3
+                      msg_var4               = w_return-message_v4
+                    IMPORTING
+                      msg_text               = lv_message_text
+                    EXCEPTIONS
+                      function_not_completed = 1
+                      message_not_found      = 2
+                      OTHERS                 = 3.
+                  MOVE lv_message_text TO lv_message.
+                  lv_error = 'X'.
+
+                  lo_container = me->mo_context->get_message_container( ).
+                  CALL METHOD lo_container->add_message_text_only
+                    EXPORTING
+                      iv_msg_type               = 'E'
+                      iv_msg_text               = lv_message
+                      iv_is_leading_message     = abap_true
+                      iv_add_to_response_header = abap_true.
+                  IF lv_error = 'X'.
+                    RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+                      EXPORTING
+                        message_container = lo_container.
+                  ENDIF.
+                ENDIF.
+              ENDIF.
+              copy_data_to_ref( EXPORTING is_data = ls_header
+                                 CHANGING  cr_data = er_deep_entity ).
+
+              w_frm_name = 'ZSF_DMS_LABEL_MIRO'.
+              CALL FUNCTION 'SSF_FUNCTION_MODULE_NAME'
+                EXPORTING
+                  formname           = w_frm_name
+                IMPORTING
+                  fm_name            = w_fnmod
+                EXCEPTIONS
+                  no_form            = 1
+                  no_function_module = 2
+                  OTHERS             = 3.
+
+              wa_control_parameters-device     = 'PRINTER'.
+              wa_output_options-tddest         = 'ZLBL'.
+              wa_output_options-tdimmed        = ''.
+              wa_control_parameters-no_dialog  = c_x.   "No dialog
+              wa_control_parameters-preview    = ''.
+              CLEAR : w_cnt, w_cnt2.
+
+              CALL FUNCTION w_fnmod
+                EXPORTING
+                  control_parameters = wa_control_parameters
+                  output_options     = wa_output_options
+                  user_settings      = ' '
+                  gv_ebeln           = w_ebeln
+                EXCEPTIONS
+                  formatting_error   = 1
+                  internal_error     = 2
+                  send_error         = 3
+                  user_canceled      = 4
+                  OTHERS             = 5.
+
+            ENDIF.
+          ENDIF.
+*================================================================================*
+*                Outbound Delivery to GRN posting                                *
+*================================================================================*
+          IF ls_header-stoind = 'D'.
+            CLEAR: wa_header , lv_delv, wa_code.
+            wa_code-gm_code = '01'.
+            wa_header-pstng_date  = sy-datum.
+            wa_header-doc_date    = sy-datum.
+            CALL FUNCTION 'CONVERSION_EXIT_ALPHA_INPUT'
+              EXPORTING
+                input  = ls_header-ebeln
+              IMPORTING
+                output = lv_delv.
+            REFRESH lt_lips.
+            SELECT * FROM lips INTO TABLE lt_lips WHERE vbeln = lv_delv.
+            wa_header-ref_doc_no  = lv_delv.
+            LOOP AT lt_items INTO ls_items.
+              w_item-material = ls_items-matnr.
+              READ TABLE lt_lips INTO ls_lips WITH KEY posnr = ls_items-ebelp.
+              IF sy-subrc EQ 0.
+                w_item-deliv_item = ls_lips-posnr.
+                w_item-prod_date = sy-datum.
+                CLEAR lv_sup_site.
+                SELECT SINGLE reswk FROM ekko INTO lv_sup_site WHERE ebeln = ls_lips-vgbel.
+                w_item-move_plant = lv_sup_site.
+                CLEAR lv_werks.
+                SELECT SINGLE werks FROM ekpo INTO lv_werks WHERE ebeln = ls_lips-vgbel
+                                                              AND ebelp = ls_lips-vgpos.
+                w_item-plant = lv_werks.
+                w_item-po_number = ls_lips-vgbel.
+                w_item-po_item   = ls_lips-vgpos.
+                w_item-stge_loc  = ls_lips-lgort.
+                w_item-move_type = '101'. "ls_lips-bwart.
+                w_item-deliv_numb  = ls_lips-vbeln.
+                w_item-deliv_item  = ls_lips-posnr.
+*                w_item-deliv_numb_to_search = ls_lips-vbeln.
+*                w_item-deliv_item_to_search = ls_lips-posnr.
+                w_item-mvt_ind   = 'B'.
+                w_item-entry_qnt = ls_items-menge.
+                w_item-entry_uom = ls_items-meins.
+* Product Details
+                w_item-prod_date  = ls_items-prdat.
+                w_item-expirydate = ls_items-expdt.
+                APPEND w_item TO t_item.
+                CLEAR  w_item.
+              ENDIF.
+            ENDLOOP.
+            IF NOT t_item[] IS INITIAL.
+              CALL FUNCTION 'BAPI_GOODSMVT_CREATE'
+                EXPORTING
+                  goodsmvt_header  = wa_header
+                  goodsmvt_code    = wa_code
+                IMPORTING
+                  goodsmvt_headret = wa_gr
+                TABLES
+                  goodsmvt_item    = t_item
+                  return           = t_return.
+              IF t_return[] IS INITIAL.
+                CALL FUNCTION 'BAPI_TRANSACTION_COMMIT'
+                  EXPORTING
+                    wait = 'X'.
+                MOVE wa_gr-mat_doc TO ls_header-mblnr.
+              ELSE.
+                READ TABLE t_return  INTO w_return INDEX 1.
+                IF sy-subrc EQ 0.
+                  CLEAR : lv_message_text,
+                          l_msgno.
+                  l_msgno = w_return-number.
+                  CALL FUNCTION 'MESSAGE_PREPARE'
+                    EXPORTING
+                      language               = sy-langu
+                      msg_id                 = w_return-id
+                      msg_no                 = l_msgno
+                      msg_var1               = w_return-message_v1
+                      msg_var2               = w_return-message_v2
+                      msg_var3               = w_return-message_v3
+                      msg_var4               = w_return-message_v4
+                    IMPORTING
+                      msg_text               = lv_message_text
+                    EXCEPTIONS
+                      function_not_completed = 1
+                      message_not_found      = 2
+                      OTHERS                 = 3.
+                  MOVE lv_message_text TO lv_message.
+                  lv_error = 'X'.
+
+                  lo_container = me->mo_context->get_message_container( ).
+                  CALL METHOD lo_container->add_message_text_only
+                    EXPORTING
+                      iv_msg_type               = 'E'
+                      iv_msg_text               = lv_message
+                      iv_is_leading_message     = abap_true
+                      iv_add_to_response_header = abap_true.
+                  IF lv_error = 'X'.
+                    RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+                      EXPORTING
+                        message_container = lo_container.
+                  ENDIF.
+                ENDIF.
+              ENDIF.
+              copy_data_to_ref( EXPORTING is_data = ls_header
+                                 CHANGING  cr_data = er_deep_entity ).
+            ENDIF.
+          ENDIF.
+        ELSE.
+*======================================================================*
+*             A D D    I T E M S    L O G I C                          *
+*======================================================================*
+*-- Purchase Order.
+          IF ls_header-stoind = 'P'.
+            CLEAR: lv_eanno, ls_ekko.
+            REFRESH: lt_items.
+            MOVE lt_deep-np_on_ebeln TO lt_items.
+            lv_eanno = ls_header-ean11.
+            CLEAR ls_mean.
+            SELECT SINGLE * FROM mean INTO ls_mean
+                  WHERE ean11 EQ lv_eanno.
+            CLEAR ls_ekpo.
+            SELECT SINGLE *  FROM ekpo INTO ls_ekpo WHERE ebeln = ls_header-ebeln
+                                                     AND matnr EQ ls_mean-matnr.
+            IF ls_ekpo-pstyp NE '7'.
+              IF ls_header-foc EQ 'X'.
+                CLEAR lv_flag.
+              ELSE.
+                lv_flag = 'X'.
+              ENDIF.
+            ENDIF.
+
+            IF lv_bsart NE 'WUB'.
+              IF ls_header-foc EQ 'X'.
+                REFRESH lt_ekpo.
+                SELECT *  FROM ekpo INTO TABLE lt_ekpo WHERE ebeln = ls_header-ebeln
+                                                          AND matnr EQ ls_mean-matnr
+                                                          AND netpr EQ space
+                                                          AND elikz EQ space.
+              ELSE.
+                REFRESH lt_ekpo.
+                SELECT *  FROM ekpo INTO TABLE lt_ekpo WHERE ebeln = ls_header-ebeln
+                                                          AND matnr EQ ls_mean-matnr
+                                                          AND netpr > 0
+                                                          AND elikz EQ space.
+
+              ENDIF.
+            ELSE.
+              REFRESH lt_ekpo.
+              SELECT *  FROM ekpo INTO TABLE lt_ekpo WHERE ebeln = ls_header-ebeln
+                                                        AND matnr EQ ls_mean-matnr.
+*                                                        AND repos EQ lv_flag.
+            ENDIF.
+            IF NOT lt_ekpo IS INITIAL.
+              REFRESH lt_ekbe.
+              SELECT ebeln ebelp menge FROM ekbe INTO TABLE lt_ekbe
+                FOR ALL ENTRIES IN lt_ekpo WHERE ebeln = lt_ekpo-ebeln
+                                             AND ebelp = lt_ekpo-ebelp
+                                             AND vgabe = '1'
+                                             AND bewtp = 'E'.
+              IF sy-subrc EQ 0.
+                SORT lt_ekbe BY ebeln ebelp.
+                LOOP AT lt_ekbe INTO ls_ekbe.
+                  MOVE-CORRESPONDING ls_ekbe TO ls_ekbe_t.
+                  COLLECT ls_ekbe_t INTO lt_ekbe_t.
+                  CLEAR ls_ekbe_t.
+                ENDLOOP.
+              ENDIF.
+              CLEAR lt_d_qty.
+              LOOP AT lt_ekpo INTO ls_ekpo.
+                CLEAR lv_tabix .
+                lv_tabix = sy-tabix.
+                lt_d_qty = lt_d_qty + ls_ekpo-menge.
+                READ TABLE lt_ekbe_t INTO ls_ekbe_t WITH KEY ebeln = ls_ekpo-ebeln
+                                                             ebelp = ls_ekpo-ebelp.
+                IF sy-subrc EQ 0.
+                  lt_d_qty = lt_d_qty - ls_ekbe_t-menge.
+                  ls_ekpo-menge = ls_ekpo-menge - ls_ekbe_t-menge.
+                  MODIFY lt_ekpo FROM ls_ekpo INDEX lv_tabix TRANSPORTING menge.
+                ENDIF.
+              ENDLOOP.
+              IF ls_header IS NOT INITIAL AND lt_items IS INITIAL.
+                IF ls_header-menge > lt_d_qty.
+                  lv_message = 'Quantity exceeds Open Quantity/Partially Done the GRN for this Material..'.
+                  lo_container = me->mo_context->get_message_container( ).
+                  CALL METHOD lo_container->add_message_text_only
+                    EXPORTING
+                      iv_msg_type               = 'E'
+                      iv_msg_text               = lv_message
+                      iv_is_leading_message     = abap_true
+                      iv_add_to_response_header = abap_true.
+                  RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+                    EXPORTING
+                      message_container = lo_container.
+                ELSE.
+                  CLEAR lv_rem_qty .
+                  lv_rem_qty = ls_header-menge .
+                  LOOP AT lt_ekpo INTO ls_ekpo.
+                    IF lv_rem_qty > 0.
+                      CLEAR ls_items.
+                      ls_items-ebeln = ls_ekpo-ebeln.
+                      ls_items-ebelp = ls_ekpo-ebelp.
+                      ls_items-ean11 = ls_header-ean11.
+                      ls_items-matnr = ls_header-matnr.
+                      ls_items-maktx = ls_header-maktx.
+                      IF  ls_ekpo-menge < lv_rem_qty .
+                        lv_rem_qty = lv_rem_qty - ls_ekpo-menge .
+                        ls_items-menge = ls_ekpo-menge.
+                      ELSE.
+                        ls_items-menge = lv_rem_qty.
+                        CLEAR lv_rem_qty.
+                      ENDIF.
+*                          ls_items-menge = ls_header-menge.
+                      ls_items-meins = ls_header-meins.
+                      ls_items-lgort = ls_header-lgort.
+                      ls_items-prdat = ls_header-prdat.
+                      ls_items-expdt = ls_header-expdat.
+                      ls_items-foc   = ls_header-foc.
+                      ls_items-bqty  = ls_header-bqty.
+                      ls_items-buom  = ls_header-buom.
+                      APPEND ls_items TO lt_items.
+                      CLEAR ls_items.
+                    ENDIF.
+                  ENDLOOP.
+                  MOVE  lt_items TO lt_deep-np_on_ebeln.
+                  copy_data_to_ref( EXPORTING is_data = lt_deep
+                                  CHANGING  cr_data = er_deep_entity ).
+                  REFRESH lt_items.
+                ENDIF.
+              ENDIF.
+              IF ls_header IS NOT INITIAL AND lt_items IS NOT INITIAL.
+                READ TABLE lt_items INTO ls_items WITH KEY ean11 = ls_header-ean11
+                                                           foc   = ls_header-foc.
+                IF sy-subrc NE 0.
+                  IF ls_header-menge > lt_d_qty.
+                    lv_message = 'Quantity exceeds Open Quantity/Partially Done the GRN for this Material..'.
+                    lo_container = me->mo_context->get_message_container( ).
+                    CALL METHOD lo_container->add_message_text_only
+                      EXPORTING
+                        iv_msg_type               = 'E'
+                        iv_msg_text               = lv_message
+                        iv_is_leading_message     = abap_true
+                        iv_add_to_response_header = abap_true.
+                    RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+                      EXPORTING
+                        message_container = lo_container.
+                  ELSE.
+                    CLEAR lv_rem_qty .
+                    lv_rem_qty = ls_header-menge .
+                    LOOP AT lt_ekpo INTO ls_ekpo.
+                      IF lv_rem_qty > 0.
+                        CLEAR ls_items.
+                        ls_items-ebeln = ls_ekpo-ebeln.
+                        ls_items-ebelp = ls_ekpo-ebelp.
+                        ls_items-ean11 = ls_header-ean11.
+                        ls_items-matnr = ls_header-matnr.
+                        ls_items-maktx = ls_header-maktx.
+                        IF  ls_ekpo-menge < lv_rem_qty .
+                          lv_rem_qty = lv_rem_qty - ls_ekpo-menge.
+                          ls_items-menge = ls_ekpo-menge.
+                        ELSE.
+                          ls_items-menge = lv_rem_qty.
+                          CLEAR lv_rem_qty.
+                        ENDIF.
+                        ls_items-meins = ls_header-meins.
+                        ls_items-lgort = ls_header-lgort.
+                        ls_items-prdat = ls_header-prdat.
+                        ls_items-expdt = ls_header-expdat.
+                        ls_items-foc   = ls_header-foc.
+                        ls_items-bqty  = ls_header-bqty.
+                        ls_items-buom  = ls_header-buom.
+                        APPEND ls_items TO lt_items.
+                        CLEAR ls_items.
+                      ENDIF.
+                    ENDLOOP.
+                    MOVE  lt_items TO lt_deep-np_on_ebeln.
+                    copy_data_to_ref( EXPORTING is_data = lt_deep
+                                    CHANGING  cr_data = er_deep_entity ).
+                    REFRESH lt_items.
+                  ENDIF.
+                ELSE.
+                  CLEAR lv_prev_qty.
+                  LOOP AT lt_items INTO ls_items WHERE ean11 = ls_header-ean11
+                                                   AND foc   = ls_header-foc.
+                    lv_prev_qty = lv_prev_qty + ls_items-menge.
+                  ENDLOOP.
+                  lv_prev_qty = lv_prev_qty + ls_header-menge.
+                  IF lv_prev_qty > lt_d_qty.
+                    lv_message = 'Quantity exceeds Open Quantity/Partially Done the GRN for this Material..'.
+                    lo_container = me->mo_context->get_message_container( ).
+                    CALL METHOD lo_container->add_message_text_only
+                      EXPORTING
+                        iv_msg_type               = 'E'
+                        iv_msg_text               = lv_message
+                        iv_is_leading_message     = abap_true
+                        iv_add_to_response_header = abap_true.
+                    RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+                      EXPORTING
+                        message_container = lo_container.
+                  ELSE.
+                    CLEAR lv_rem_qty .
+                    lv_rem_qty = ls_header-menge .
+                    LOOP AT lt_ekpo INTO ls_ekpo WHERE ean11 = ls_header-ean11.
+                      READ TABLE lt_items INTO ls_items WITH KEY ebelp = ls_ekpo-ebelp
+                                                                 matnr = ls_header-matnr
+                                                                 foc   = ls_header-foc.
+                      IF sy-subrc EQ 0.
+                        IF ls_ekpo-menge > ls_items-menge.
+                          CLEAR lv_tabix.
+                          lv_tabix = sy-tabix.
+                          CLEAR lv_prev_qty.
+                          lv_prev_qty = ls_items-menge + ls_header-menge.
+                          IF ls_ekpo-menge < lv_prev_qty .
+                            lv_rem_qty = lv_prev_qty - ls_ekpo-menge.
+                            ls_items-menge = lv_prev_qty - lv_rem_qty.
+                            MODIFY lt_items FROM ls_items INDEX lv_tabix TRANSPORTING menge.
+                            CONTINUE.
+                          ELSE.
+                            ls_items-menge = lv_prev_qty.
+                            MODIFY lt_items FROM ls_items INDEX lv_tabix TRANSPORTING menge.
+                            CLEAR lv_rem_qty.
+                            CONTINUE.
+                          ENDIF.
+                        ENDIF.
+                      ELSE.
+                        IF lv_rem_qty IS NOT INITIAL.
+                          CLEAR ls_items.
+                          ls_items-ebeln = ls_ekpo-ebeln.
+                          ls_items-ebelp = ls_ekpo-ebelp.
+                          ls_items-ean11 = ls_header-ean11.
+                          ls_items-matnr = ls_header-matnr.
+                          ls_items-maktx = ls_header-maktx.
+                          ls_items-menge = lv_rem_qty.
+                          ls_items-meins = ls_header-meins.
+                          ls_items-lgort = ls_header-lgort.
+                          ls_items-prdat = ls_header-prdat.
+                          ls_items-expdt = ls_header-expdat.
+                          ls_items-foc   = ls_header-foc.
+                          ls_items-bqty  = ls_header-bqty.
+                          ls_items-buom  = ls_header-buom.
+                          APPEND ls_items TO lt_items.
+                          CLEAR ls_items.
+                          CLEAR lv_rem_qty.
+                        ENDIF.
+                      ENDIF.
+                    ENDLOOP.
+                    MOVE  lt_items TO lt_deep-np_on_ebeln.
+                    copy_data_to_ref( EXPORTING is_data = lt_deep
+                                    CHANGING  cr_data = er_deep_entity ).
+                    REFRESH lt_items.
+                  ENDIF.
+                ENDIF.
+              ENDIF.
+
+            ELSE.
+              lv_message = 'Entered Wrong EAN No/ Delivery Completed!!!'.
+              lo_container = me->mo_context->get_message_container( ).
+              CALL METHOD lo_container->add_message_text_only
+                EXPORTING
+                  iv_msg_type               = 'E'
+                  iv_msg_text               = lv_message
+                  iv_is_leading_message     = abap_true
+                  iv_add_to_response_header = abap_true.
+              RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+                EXPORTING
+                  message_container = lo_container.
+            ENDIF.
+          ENDIF.
+*==============================================================================
+*--                        Add item for Outbound Delivery
+*==============================================================================
+          IF ls_header-stoind = 'D'.
+            CLEAR :lv_delv.
+            CALL FUNCTION 'CONVERSION_EXIT_ALPHA_INPUT'
+              EXPORTING
+                input  = ls_header-ebeln
+              IMPORTING
+                output = lv_delv.
+
+            CLEAR: lv_eanno, ls_ekko.
+            REFRESH: lt_items.
+            MOVE lt_deep-np_on_ebeln TO lt_items.
+            lv_eanno = ls_header-ean11.
+            CLEAR ls_mean.
+            SELECT SINGLE * FROM mean INTO ls_mean
+                  WHERE ean11 EQ lv_eanno.
+            CLEAR ls_lips.
+            SELECT SINGLE *  FROM lips INTO ls_lips WHERE vbeln = lv_delv
+                                                      AND matnr EQ ls_mean-matnr.
+            IF sy-subrc EQ 0.
+              REFRESH lt_reb.
+              SELECT * FROM  zst_dlv_po_dt INTO TABLE lt_reb WHERE vbeln = ls_lips-vbeln
+                                                                AND matnr = ls_mean-matnr
+                                                                AND elikz = space.
+              IF sy-subrc EQ 0.
+                LOOP AT lt_reb INTO ls_reb.
+                  CLEAR lv_tabix.
+                  lv_tabix = sy-tabix.
+                  CALL FUNCTION 'CONVERSION_EXIT_ALPHA_INPUT'
+                    EXPORTING
+                      input  = ls_reb-vgpos
+                    IMPORTING
+                      output = ls_reb-vgpos.
+                  MODIFY lt_reb FROM ls_reb INDEX lv_tabix  TRANSPORTING vgpos.
+                ENDLOOP.
+                REFRESH lt_lips.
+                SELECT  * FROM lips INTO TABLE lt_lips
+                  FOR ALL ENTRIES IN lt_reb
+                  WHERE vbeln = ls_lips-vbeln
+                   AND matnr = ls_mean-matnr
+                   AND vgbel = lt_reb-vgbel
+                   AND vgpos = lt_reb-vgpos.
+                IF sy-subrc EQ 0.
+                  REFRESH lt_vbfa.
+                  SELECT vbelv posnv rfmng FROM vbfa INTO TABLE lt_vbfa FOR ALL ENTRIES IN lt_lips
+                    WHERE vbelv EQ lt_lips-vbeln
+                      AND posnv EQ lt_lips-posnr
+                      AND matnr EQ lt_lips-matnr
+                      AND bwart EQ '101'.
+                  IF sy-subrc EQ 0.
+                    SORT lt_vbfa BY vbelv posnv.
+                    REFRESH lt_vbfa_t.
+                    LOOP AT lt_vbfa INTO ls_vbfa.
+                      MOVE-CORRESPONDING ls_vbfa TO ls_vbfa_t.
+                      COLLECT ls_vbfa_t INTO lt_vbfa_t.
+                    ENDLOOP.
+                  ENDIF.
+                  CLEAR lt_d_qty.
+                  LOOP AT lt_lips INTO gs_lips.
+                    CLEAR lv_tabix .
+                    lv_tabix = sy-tabix.
+                    lt_d_qty = lt_d_qty + gs_lips-lfimg.
+                    READ TABLE lt_vbfa_t INTO ls_vbfa_t WITH KEY vbelv = gs_lips-vbeln
+                                                                 posnv = gs_lips-posnr.
+                    IF sy-subrc EQ 0.
+                      lt_d_qty = lt_d_qty - ls_vbfa_t-rfmng.
+                      gs_lips-lfimg = gs_lips-lfimg - ls_vbfa_t-rfmng.
+                      MODIFY lt_lips FROM gs_lips INDEX lv_tabix TRANSPORTING lfimg.
+                    ENDIF.
+                  ENDLOOP.
+                  IF ls_header IS NOT INITIAL AND lt_items IS INITIAL.
+                    IF ls_header-menge > lt_d_qty.
+                      lv_message = 'Quantity exceeds Open Quantity/Partially Done the GRN for this Material..'.
+                      lo_container = me->mo_context->get_message_container( ).
+                      CALL METHOD lo_container->add_message_text_only
+                        EXPORTING
+                          iv_msg_type               = 'E'
+                          iv_msg_text               = lv_message
+                          iv_is_leading_message     = abap_true
+                          iv_add_to_response_header = abap_true.
+                      RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+                        EXPORTING
+                          message_container = lo_container.
+                    ELSE.
+                      CLEAR lv_rem_qty .
+                      lv_rem_qty = ls_header-menge .
+                      LOOP AT lt_lips INTO ls_lips.
+                        IF lv_rem_qty > 0.
+                          CLEAR ls_items.
+                          ls_items-ebeln = ls_lips-vbeln.
+                          ls_items-ebelp = ls_lips-posnr.
+                          ls_items-ean11 = ls_header-ean11.
+                          ls_items-matnr = ls_header-matnr.
+                          ls_items-maktx = ls_header-maktx.
+                          IF  ls_lips-lfimg < lv_rem_qty .
+                            lv_rem_qty = lv_rem_qty - ls_lips-lfimg .
+                            ls_items-menge = ls_lips-lfimg.
+                          ELSE.
+                            ls_items-menge = lv_rem_qty.
+                            CLEAR lv_rem_qty.
+                          ENDIF.
+*                          ls_items-menge = ls_header-menge.
+                          ls_items-meins = ls_header-meins.
+                          ls_items-lgort = ls_header-lgort.
+                          ls_items-prdat = ls_header-prdat.
+                          ls_items-expdt = ls_header-expdat.
+                          ls_items-foc   = ls_header-foc.
+                          ls_items-bqty  = ls_header-bqty.
+                          ls_items-buom  = ls_header-buom.
+                          APPEND ls_items TO lt_items.
+                          CLEAR ls_items.
+                        ENDIF.
+                      ENDLOOP.
+                      MOVE  lt_items TO lt_deep-np_on_ebeln.
+                      copy_data_to_ref( EXPORTING is_data = lt_deep
+                                      CHANGING  cr_data = er_deep_entity ).
+                      REFRESH lt_items.
+                    ENDIF.
+                  ENDIF.
+                  IF ls_header IS NOT INITIAL AND lt_items IS NOT INITIAL.
+                    READ TABLE lt_items INTO ls_items WITH KEY ean11 = ls_header-ean11
+                                                               foc   = ls_header-foc.
+                    IF sy-subrc NE 0.
+                      IF ls_header-menge > lt_d_qty.
+                        lv_message = 'Quantity exceeds Open Quantity/Partially Done the GRN for this Material..'.
+                        lo_container = me->mo_context->get_message_container( ).
+                        CALL METHOD lo_container->add_message_text_only
+                          EXPORTING
+                            iv_msg_type               = 'E'
+                            iv_msg_text               = lv_message
+                            iv_is_leading_message     = abap_true
+                            iv_add_to_response_header = abap_true.
+                        RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+                          EXPORTING
+                            message_container = lo_container.
+                      ELSE.
+                        CLEAR lv_rem_qty .
+                        lv_rem_qty = ls_header-menge .
+                        LOOP AT lt_lips INTO ls_lips.
+                          IF lv_rem_qty > 0.
+                            CLEAR ls_items.
+                            ls_items-ebeln = ls_lips-vbeln.
+                            ls_items-ebelp = ls_lips-posnr.
+                            ls_items-ean11 = ls_header-ean11.
+                            ls_items-matnr = ls_header-matnr.
+                            ls_items-maktx = ls_header-maktx.
+                            IF  ls_lips-lfimg < lv_rem_qty .
+                              lv_rem_qty = lv_rem_qty - ls_lips-lfimg .
+                              ls_items-menge = ls_lips-lfimg.
+                            ELSE.
+                              ls_items-menge = lv_rem_qty.
+                              CLEAR lv_rem_qty.
+                            ENDIF.
+*                          ls_items-menge = ls_header-menge.
+                            ls_items-meins = ls_header-meins.
+                            ls_items-lgort = ls_header-lgort.
+                            ls_items-prdat = ls_header-prdat.
+                            ls_items-expdt = ls_header-expdat.
+                            ls_items-foc   = ls_header-foc.
+                            ls_items-bqty  = ls_header-bqty.
+                            ls_items-buom  = ls_header-buom.
+                            APPEND ls_items TO lt_items.
+                            CLEAR ls_items.
+                          ENDIF.
+                        ENDLOOP.
+                        MOVE  lt_items TO lt_deep-np_on_ebeln.
+                        copy_data_to_ref( EXPORTING is_data = lt_deep
+                                        CHANGING  cr_data = er_deep_entity ).
+                        REFRESH lt_items.
+                      ENDIF.
+                    ELSE.
+                      CLEAR lv_prev_qty.
+                      LOOP AT lt_items INTO ls_items WHERE ean11 = ls_header-ean11.
+                        lv_prev_qty = lv_prev_qty + ls_items-menge.
+                      ENDLOOP.
+                      lv_prev_qty = lv_prev_qty + ls_header-menge.
+                      IF lv_prev_qty > lt_d_qty.
+                        lv_message = 'Quantity exceeds Open Quantity/Partially Done the GRN for this Material.'.
+                        lo_container = me->mo_context->get_message_container( ).
+                        CALL METHOD lo_container->add_message_text_only
+                          EXPORTING
+                            iv_msg_type               = 'E'
+                            iv_msg_text               = lv_message
+                            iv_is_leading_message     = abap_true
+                            iv_add_to_response_header = abap_true.
+                        RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+                          EXPORTING
+                            message_container = lo_container.
+                      ELSE.
+                        CLEAR lv_rem_qty .
+                        lv_rem_qty = ls_header-menge .
+                        LOOP AT lt_lips INTO ls_lips WHERE ean11 = ls_header-ean11.
+                          READ TABLE lt_items INTO ls_items WITH KEY ebelp = ls_lips-posnr
+                                                                     matnr = ls_header-matnr.
+                          IF sy-subrc EQ 0.
+                            IF ls_lips-lfimg > ls_items-menge.
+                              CLEAR lv_tabix.
+                              lv_tabix = sy-tabix.
+                              CLEAR lv_prev_qty.
+                              lv_prev_qty = ls_items-menge + ls_header-menge.
+                              IF ls_lips-lfimg < lv_prev_qty .
+                                lv_rem_qty = lv_prev_qty - ls_lips-lfimg.
+                                ls_items-menge = lv_prev_qty - lv_rem_qty.
+                                MODIFY lt_items FROM ls_items INDEX lv_tabix TRANSPORTING menge.
+                                CONTINUE.
+                              ELSE.
+                                ls_items-menge = lv_prev_qty.
+                                MODIFY lt_items FROM ls_items INDEX lv_tabix TRANSPORTING menge.
+                                CLEAR lv_rem_qty.
+                                CONTINUE.
+                              ENDIF.
+                            ENDIF.
+                          ELSE.
+                            IF lv_rem_qty IS NOT INITIAL.
+                              CLEAR ls_items.
+                              ls_items-ebeln = ls_lips-vbeln.
+                              ls_items-ebelp = ls_lips-posnr.
+                              ls_items-ean11 = ls_header-ean11.
+                              ls_items-matnr = ls_header-matnr.
+                              ls_items-maktx = ls_header-maktx.
+                              ls_items-menge = lv_rem_qty.
+                              ls_items-meins = ls_header-meins.
+                              ls_items-lgort = ls_header-lgort.
+                              ls_items-prdat = ls_header-prdat.
+                              ls_items-expdt = ls_header-expdat.
+                              ls_items-foc   = ls_header-foc.
+                              ls_items-bqty  = ls_header-bqty.
+                              ls_items-buom  = ls_header-buom.
+                              APPEND ls_items TO lt_items.
+                              CLEAR ls_items.
+                              CLEAR lv_rem_qty.
+                            ENDIF.
+                          ENDIF.
+                        ENDLOOP.
+                        MOVE  lt_items TO lt_deep-np_on_ebeln.
+                        copy_data_to_ref( EXPORTING is_data = lt_deep
+                                        CHANGING  cr_data = er_deep_entity ).
+                        REFRESH lt_items.
+                      ENDIF.
+                    ENDIF.
+                  ENDIF.
+                ELSE.
+                  lv_message = 'GRN Completed for this material!!!'.
+                  lo_container = me->mo_context->get_message_container( ).
+                  CALL METHOD lo_container->add_message_text_only
+                    EXPORTING
+                      iv_msg_type               = 'E'
+                      iv_msg_text               = lv_message
+                      iv_is_leading_message     = abap_true
+                      iv_add_to_response_header = abap_true.
+                  RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+                    EXPORTING
+                      message_container = lo_container.
+                ENDIF.
+              ELSE.
+                lv_message = 'GRN Completed for this document!!!'.
+                lo_container = me->mo_context->get_message_container( ).
+                CALL METHOD lo_container->add_message_text_only
+                  EXPORTING
+                    iv_msg_type               = 'E'
+                    iv_msg_text               = lv_message
+                    iv_is_leading_message     = abap_true
+                    iv_add_to_response_header = abap_true.
+                RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+                  EXPORTING
+                    message_container = lo_container.
+              ENDIF.
+            ELSE.
+              lv_message = 'Entered Wrong EAN No/ Delivery Completed!!!'.
+              lo_container = me->mo_context->get_message_container( ).
+              CALL METHOD lo_container->add_message_text_only
+                EXPORTING
+                  iv_msg_type               = 'E'
+                  iv_msg_text               = lv_message
+                  iv_is_leading_message     = abap_true
+                  iv_add_to_response_header = abap_true.
+              RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+                EXPORTING
+                  message_container = lo_container.
+            ENDIF.
+          ENDIF.
+        ENDIF.
+    ENDCASE.
+  ENDMETHOD.
